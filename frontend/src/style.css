@@ -1,5 +1,16 @@
 @import '@xterm/xterm/css/xterm.css';
 
+/* Nerd Font glyphs (powerline, devicons...) not covered by Cascadia Code.
+   Loaded only when a codepoint in these PUA ranges is used. */
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("/fonts/SymbolsNerdFontMono-Regular.woff2") format("woff2");
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+E000-F8FF, U+F0000-FFFFD, U+100000-10FFFD;
+}
+
 :root {
   color-scheme: dark;
   --bg: #080b10;

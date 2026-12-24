@@ -663,7 +663,7 @@ const terminal = new Terminal({
   convertEol: false,
   cursorBlink: true,
   cursorStyle: 'block',
-  fontFamily: 'Cascadia Code, SFMono-Regular, Consolas, Liberation Mono, monospace',
+  fontFamily: '"Cascadia Code", "Symbols Nerd Font Mono", SFMono-Regular, Consolas, "Liberation Mono", monospace',
   fontSize: 13,
   lineHeight: 1.18,
   letterSpacing: 0,
