@@ -11,6 +11,37 @@
   unicode-range: U+E000-F8FF, U+F0000-FFFFD, U+100000-10FFFD;
 }
 
+/* Terminal primary font: JetBrains Mono Nerd Font Mono (patched with powerline /
+   Nerd glyphs, subset to Latin + box drawing + PUA). */
+@font-face {
+  font-family: "JetBrains Mono NF";
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/JetBrainsMonoNerdFontMono-Regular.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono NF";
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/JetBrainsMonoNerdFontMono-Bold.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono NF";
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+  src: url("/fonts/JetBrainsMonoNerdFontMono-Italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono NF";
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  src: url("/fonts/JetBrainsMonoNerdFontMono-BoldItalic.woff2") format("woff2");
+}
+
 :root {
   color-scheme: dark;
   --bg: #080b10;
