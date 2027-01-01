@@ -11,6 +11,18 @@ export function secureResponse(response: Response): Response {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+// 静态资源缓存：Vite 产物带内容哈希，可长期不可变缓存；字体与国旗文件名稳定，用一周缓存，
+// 替换这些文件时必须换文件名，否则旧缓存会继续生效。
+export function withAssetCache(pathname: string, response: Response): Response {
+  if (!response.ok) return response;
+  const immutable = pathname.startsWith('/assets/');
+  const week = pathname.startsWith('/fonts/') || pathname.startsWith('/flags/');
+  if (!immutable && !week) return response;
+  const headers = new Headers(response.headers);
+  headers.set('Cache-Control', immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=604800');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 export function corsResponse(response: Response): Response {
   // WebSocket 升级响应（101）必须原样返回，不能用 new Response 重新包装：
   // 复制 Sec-WebSocket-* / Upgrade / Connection 等握手头并重建 Response 会

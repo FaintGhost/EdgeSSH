@@ -25,6 +25,7 @@
 | `GH_CLIENT_SECRET` | Secret | 不需要 | OAuth App 的 Client Secret |
 | `GH_ADMIN` | Variable | 不需要 | 首次启用时用于解析数字 ID 的 GitHub 用户名 |
 | `GH_ADMIN_ID` | Variable | 不需要 | 通常不填；显式更换管理员时填写新的数字用户 ID |
+| `GH_ADMIN_IDS` | Variable | 不需要 | 可选；额外管理员的 GitHub 数字 ID，逗号分隔（如 `456,789`） |
 
 `CUSTOM_DOMAIN` 只填完整主机名，不带 `https://`、路径或通配符。域名必须由部署账户的 Cloudflare Zone 管理；Action 会自动绑定 Worker，Cloudflare 负责 DNS 与证书。需要使用免费 `workers.dev` 地址时将它留空，不能填写 `*.workers.dev`。
 
@@ -82,12 +83,15 @@ GitHub OAuth App 必须由用户在 GitHub 创建；普通 GitHub Token 没有�
 | --- | --- | --- |
 | Variables | `AUTH_PROVIDER` | `github`（小写） |
 | Variables | `GH_CLIENT_ID` | 上一步的 Client ID |
-| Variables | `GH_ADMIN` | 唯一允许登录的个人 GitHub 用户名 |
+| Variables | `GH_ADMIN` | 唯一允许登录的个人 GitHub 用户名（主管理员） |
+| Variables | `GH_ADMIN_IDS` | 可选；额外管理员的 GitHub **数字 ID**，逗号分隔，如 `456,789` |
 | Variables | `CUSTOM_DOMAIN` | 仅自定义域名方案填写，如 `ssh.example.com` |
 | Secrets | `GH_CLIENT_SECRET` | 同一 OAuth App 的 Client Secret |
 | Secrets | `CLOUDFLARE_API_TOKEN` | 按下一节最小权限创建的 Cloudflare API Token |
 
 例如管理员个人主页是 `https://github.com/example-user`，`GH_ADMIN` 就填 `example-user`，不是完整 URL、邮箱、组织名或显示昵称。Value 不加引号、尖括号或注释。通常不要填 `GH_ADMIN_ID`、`ADMIN_EMAIL`、`ACCESS_TEAM_DOMAIN`、`ACCESS_AUD` 或 `ENCRYPTION_KEY`，也不需要额外的 GitHub PAT。
+
+需要多个 GitHub 账号都能登录同一个实例时，在 Variables 添加 `GH_ADMIN_IDS`（逗号分隔的**数字 ID**，不是用户名，可用 `https://api.github.com/users/<用户名>` 的 `id` 字段查到）。`GH_ADMIN` / `GH_ADMIN_ID` 仍是在 D1 中固定的主管理员；从 `GH_ADMIN_IDS` 里移除某个 ID 并重新部署后，该账号已签发的会话立即失效。
 
 如需指定账户，在 **Variables** 保存 `CLOUDFLARE_ACCOUNT_ID`（32 位 Account ID，不是 Zone ID）。这种情况下 Token 可省略 Account Settings Read；不指定则需该读取权限且 Token 只应覆盖一个账户。
 
@@ -206,6 +210,7 @@ EdgeSSH-Auto-Update: true
 | `D1_DATABASE_ID` | Variable | 指定已有 D1 UUID，不填则按名称查找 |
 | `ACCESS_IDP_IDS` | Variable | 新应用采用的 IdP UUID，多个用逗号分隔 |
 | `GH_ADMIN_ID` | Variable | 仅显式更换 GitHub 管理员时填写数字用户 ID |
+| `GH_ADMIN_IDS` | Variable | 可选；额外管理员的 GitHub 数字 ID，逗号分隔 |
 | `PREVIEW_DOMAIN` | Variable | 仅 `部署预览 Worker` 使用；留空为 `<WORKER_NAME>-preview.<账户子域>.workers.dev` |
 | `ENCRYPTION_KEY` | Secret，仅恢复/迁移使用 | 仅 Worker 尚无密钥时使用；已有密钥不会覆盖 |
 
