@@ -186,17 +186,13 @@ API Token 只存 GitHub Secret，不放普通变量、代码或命令行输入�
 
 设置自定义域名时关闭备用 `workers.dev` 入口；两个 Worker 都关闭 Cloudflare 版本预览 URL；独立 workflow 发布专用 preview Worker 的正式地址。Cloudflare 模式校验 Access JWT；GitHub 模式使用 state、PKCE 和签名 HttpOnly Cookie。缺少认证不降级为匿名 SSH。
 
-## 官方强制更新
+## 强制更新（跟随上游）
 
-Fork 中的 `Force Update` 工作流每小时第 17 分钟运行，也支持从 Actions 页面手动运行。它会获取官方 `aozorae/EdgeSSH` 的 `main`，扫描 Fork 当前 `main` 到官方最新版本之间的提交，并查找以下完整 Git trailer：
+Fork 中的 `Force Update` 工作流每小时第 17 分钟运行，也支持从 Actions 页面手动运行。默认跟随官方 `aozorae/EdgeSSH` 的 `main`；可在仓库 **Variables** 设置 `SYNC_REPOSITORY`（如 `FaintGhost/EdgeSSH`）和 `SYNC_BRANCH`（默认 `main`）改为跟随另一个上游 Fork（例如此仓库的定制 Fork 跟随 `FaintGhost/EdgeSSH`，以自动获得字体与多管理员等改动）。
 
-```text
-EdgeSSH-Auto-Update: true
-```
+工作流获取被跟随仓库的 `main` 后：若其已是当前 `main` 的祖先，则成功结束且不改代码、不部署；否则用 `git merge --no-edit` 合并进当前 `main`，再以 `--force-with-lease` 推送，并直接调用 `Deploy` 的可复用部署任务（检出合并后的 SHA）。合并冲突时中止本次并在摘要说明，下次运行再试。
 
-不存在标记时，工作流成功结束且不改代码、不部署。存在标记时，它选择拓扑顺序中最新的标记提交，以 `force-with-lease` 将 Fork 的 `main` 精确更新到该 SHA，然后直接调用 `Deploy` 的可复用部署任务并检出同一个 SHA。部署不依赖这次推送再次触发工作流，因此不会受 GitHub 防递归机制影响。
-
-此能力用于维护者发布必须尽快应用的安全或兼容性更新。精确同步会移除 Fork 在 `main` 上独有的提交；需要长期维护的自定义改动应放在其他分支。若检测期间 `main` 又被人工更新，lease 会让本次任务停止，下一次运行会基于新版本重新检查。仓库或组织策略还必须允许工作流使用 `contents: write`，否则无法更新分支。
+与硬同步不同，合并策略不会丢弃 Fork 上自己的提交；若检测期间 `main` 又被人工更新，lease 会让本次任务停止。仓库或组织策略还必须允许工作流使用 `contents: write`，否则无法更新分支。
 
 ## 其他可选配置
 
