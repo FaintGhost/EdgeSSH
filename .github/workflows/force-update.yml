@@ -9,81 +9,38 @@ concurrency:
   group: upstream-auto-update
   cancel-in-progress: false
 
-permissions:
-  contents: write
-
-# 跟随的仓库通过仓库 Variables 配置：默认官方仓库。
-# 定制 fork 可设 SYNC_REPOSITORY 为其上游 fork（例如 FaintGhost/EdgeSSH），
-# 以 merge 方式同步定制提交；任一分支上有分叉改动时 merge 冲突会跳过并在摘要说明。
-env:
-  SYNC_REPOSITORY: ${{ vars.SYNC_REPOSITORY || 'aozorae/EdgeSSH' }}
-  SYNC_BRANCH: ${{ vars.SYNC_BRANCH || 'main' }}
+permissions: {}
 
 jobs:
   update:
-    name: Sync main from tracked repository
+    if: vars.SYNC_REPOSITORY != '' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write
+      statuses: read
     outputs:
-      target_sha: ${{ steps.update.outputs.target_sha }}
-      updated: ${{ steps.update.outputs.updated }}
+      deployment_ref: ${{ steps.sync.outputs.deployment_ref }}
     steps:
-      - name: Check out user repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
-
-      - name: Merge tracked branch when it has new commits
-        id: update
-        shell: bash
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote add tracked "https://github.com/${SYNC_REPOSITORY}.git"
-          git fetch --no-tags tracked "${SYNC_BRANCH}"
-
-          current_sha="$(git rev-parse refs/remotes/origin/main)"
-          target_sha="$(git rev-parse "refs/remotes/tracked/${SYNC_BRANCH}")"
-          if [[ "${target_sha}" == "${current_sha}" ]] || git merge-base --is-ancestor "${target_sha}" "${current_sha}"; then
-            echo "updated=false" >> "${GITHUB_OUTPUT}"
-            {
-              echo "## Force Update"
-              echo
-              echo "Already up to date at \`${current_sha}\`."
-            } >> "${GITHUB_STEP_SUMMARY}"
-            exit 0
-          fi
-
-          if ! git merge --no-edit "${target_sha}"; then
-            git merge --abort || true
-            echo "updated=false" >> "${GITHUB_OUTPUT}"
-            {
-              echo "## Force Update"
-              echo
-              echo "Merging \`${target_sha}\` into \`main\` conflicted; skipped. Resolve manually; the next run picks up new commits."
-            } >> "${GITHUB_STEP_SUMMARY}"
-            exit 0
-          fi
-
-          new_sha="$(git rev-parse HEAD)"
-          # lease 保证检测期间 main 若被人工更新则停止，不覆盖刚产生的新提交；下次定时任务会重新计算。
-          git push origin "HEAD:refs/heads/main" --force-with-lease="refs/heads/main:${current_sha}"
-
-          echo "target_sha=${new_sha}" >> "${GITHUB_OUTPUT}"
-          echo "updated=true" >> "${GITHUB_OUTPUT}"
-          {
-            echo "## Force Update"
-            echo
-            echo "Merged \`${target_sha}\` into \`main\` (now \`${new_sha}\`)."
-            echo "The deployment job will deploy that exact commit in this run."
-          } >> "${GITHUB_STEP_SUMMARY}"
+      - name: Sync tracked branch and check deployment
+        id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_REPOSITORY: ${{ vars.SYNC_REPOSITORY }}
+          SYNC_BRANCH: ${{ vars.SYNC_BRANCH || 'main' }}
+        run: bash scripts/sync-fork.sh
 
   deploy:
-    name: Deploy synced commit
     needs: update
-    if: needs.update.outputs.updated == 'true'
+    if: needs.update.outputs.deployment_ref != ''
+    permissions:
+      contents: read
+      statuses: write
     uses: ./.github/workflows/deploy.yml
     with:
-      deployment_ref: ${{ needs.update.outputs.target_sha }}
+      deployment_ref: ${{ needs.update.outputs.deployment_ref }}
     secrets: inherit

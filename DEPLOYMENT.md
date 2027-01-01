@@ -186,13 +186,15 @@ API Token 只存 GitHub Secret，不放普通变量、代码或命令行输入�
 
 设置自定义域名时关闭备用 `workers.dev` 入口；两个 Worker 都关闭 Cloudflare 版本预览 URL；独立 workflow 发布专用 preview Worker 的正式地址。Cloudflare 模式校验 Access JWT；GitHub 模式使用 state、PKCE 和签名 HttpOnly Cookie。缺少认证不降级为匿名 SSH。
 
-## 强制更新（跟随上游）
+## 按需同步 Fork
 
-Fork 中的 `Force Update` 工作流每小时第 17 分钟运行，也支持从 Actions 页面手动运行。默认跟随官方 `aozorae/EdgeSSH` 的 `main`；可在仓库 **Variables** 设置 `SYNC_REPOSITORY`（如 `FaintGhost/EdgeSSH`）和 `SYNC_BRANCH`（默认 `main`）改为跟随另一个上游 Fork（例如此仓库的定制 Fork 跟随 `FaintGhost/EdgeSSH`，以自动获得字体与多管理员等改动）。
+默认不跟随任何仓库。自行审查上游更新的仓库可在 Actions 中禁用 `Force Update`。需要自动更新的 Fork 必须启用该工作流，并在 **Settings → Secrets and variables → Actions → Variables** 配置 `SYNC_REPOSITORY`（例如 `FaintGhost/EdgeSSH`）。可用 `SYNC_BRANCH` 指定来源分支，默认 `main`。仅选择可信来源，合入的代码会在有生产凭据的部署环境中运行。
 
-工作流获取被跟随仓库的 `main` 后：若其已是当前 `main` 的祖先，则成功结束且不改代码、不部署；否则用 `git merge --no-edit` 合并进当前 `main`，再以 `--force-with-lease` 推送，并直接调用 `Deploy` 的可复用部署任务（检出合并后的 SHA）。合并冲突时中止本次并在摘要说明，下次运行再试。
+工作流计划每小时第 17 分钟运行，也可在 Actions 中选 `main` 手动运行。它将来源分支合并到本仓库的 `main`，保留本地提交。合并冲突、并发修改或推送失败时，任务会报错并停止部署。发生冲突时需人工解决后再同步。
 
-与硬同步不同，合并策略不会丢弃 Fork 上自己的提交；若检测期间 `main` 又被人工更新，lease 会让本次任务停止。仓库或组织策略还必须允许工作流使用 `contents: write`，否则无法更新分支。
+如果合并会改动 `.github/workflows/`，任务会在推送前停止。审查差异后，可在直接跟随父仓库且无冲突时使用 GitHub 的 **Sync fork → Update branch**，其他情况由有权限的维护者手动合并。请保留自己的提交。无需为定时任务保存个人令牌。
+
+生产部署成功后，独立任务为实际部署的提交写入 `edgessh/production` 成功状态。即使代码没有变化，同步任务也会在缺少成功记录时重试当前 `main` 的部署。首次启用时可能补部署一次。同步需要 `contents: write` 和 `statuses: read`，记录部署结果需要 `statuses: write`。
 
 ## 其他可选配置
 
