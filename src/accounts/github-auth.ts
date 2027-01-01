@@ -25,6 +25,16 @@ function cookie(request: Request, name: string): string | undefined {
     .find((part) => part.startsWith(`${name}=`))?.slice(name.length + 1);
 }
 
+// 管理员数字 ID 集合：GH_ADMIN_ID 是固定进 D1 的主管理员，GH_ADMIN_IDS 是可选的额外的逗号分隔数字 ID。
+function adminIds(env: GitHubConfig): Set<string> {
+  const ids = new Set<string>([env.GH_ADMIN_ID]);
+  for (const part of (env.GH_ADMIN_IDS ?? '').split(',')) {
+    const id = part.trim();
+    if (/^[1-9]\d*$/.test(id)) ids.add(id);
+  }
+  return ids;
+}
+
 function setCookie(name: string, value: string, maxAge: number): string {
   return `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 }
@@ -113,7 +123,7 @@ export async function githubCallback(request: Request, env: Env, fetcher: typeof
     if (!userResponse.ok) throw new APIError('无法验证 GitHub 身份，请重试。', 502);
     const user = await userResponse.json() as { id: number; login: string };
     // 以数字 ID 授权，不信任可改名的用户名，也不把任意 GitHub 用户视为管理员。
-    if (!Number.isSafeInteger(user.id) || String(user.id) !== settings.GH_ADMIN_ID || typeof user.login !== 'string') {
+    if (!Number.isSafeInteger(user.id) || !adminIds(settings).has(String(user.id)) || typeof user.login !== 'string') {
       throw new APIError('此 GitHub 账号不是本实例的管理员。', 403);
     }
     const workspace = await workspaceState(env);
@@ -136,7 +146,7 @@ export async function githubAccount(request: Request, env: Env, authRevision: nu
   if (!token) throw new APIError('请先使用 GitHub 登录。', 401);
   try {
     const payload = await verify(settings, 'session', token);
-    if (payload.sub !== settings.GH_ADMIN_ID || typeof payload.username !== 'string'
+    if (!adminIds(settings).has(String(payload.sub)) || typeof payload.username !== 'string'
       || payload.revision !== authRevision) throw new Error('Invalid identity');
     return { username: payload.username };
   } catch {

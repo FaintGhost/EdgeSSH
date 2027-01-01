@@ -17,6 +17,7 @@ export interface DeploymentSettings {
   githubClientId?: string;
   githubAdmin?: string;
   githubAdminId?: string;
+  githubAdminIds?: string;
   adminEmail?: string;
   identityProviderIds: string[];
   secrets: Partial<RuntimeSecrets>;
@@ -92,6 +93,12 @@ export function readDeploymentSettings(
   if (githubAdminId && !/^[1-9]\d*$/.test(githubAdminId)) {
     throw new Error('GH_ADMIN_ID 必须是 GitHub 个人账号的数字用户 ID。');
   }
+  const githubAdminIdsList = authProvider === 'github'
+    ? [...new Set((env.GH_ADMIN_IDS || '').split(',').map((id) => id.trim()).filter(Boolean))] : [];
+  if (githubAdminIdsList.some((id) => !/^[1-9]\d*$/.test(id))) {
+    throw new Error('GH_ADMIN_IDS 必须是逗号分隔的 GitHub 数字用户 ID。');
+  }
+  const githubAdminIds = githubAdminIdsList.length ? githubAdminIdsList.join(',') : undefined;
   const selectedSecrets = authProvider === 'github'
     ? ['ENCRYPTION_KEY', 'GH_CLIENT_SECRET'] : ['ENCRYPTION_KEY', 'ACCESS_TEAM_DOMAIN', 'ACCESS_AUD'];
   const secrets = Object.fromEntries(selectedSecrets
@@ -114,7 +121,7 @@ export function readDeploymentSettings(
 
   return {
     accountId, apiToken: env.CLOUDFLARE_API_TOKEN!.trim(), workerName, taskScheduler,
-    databaseName, databaseId, customDomain, previewDomain, deployPreview, authProvider, githubClientId, githubAdmin, githubAdminId,
+    databaseName, databaseId, customDomain, previewDomain, deployPreview, authProvider, githubClientId, githubAdmin, githubAdminId, githubAdminIds,
     adminEmail, identityProviderIds, secrets,
   };
 }
@@ -142,6 +149,7 @@ export function createDeploymentConfig(
       ...(settings.authProvider === 'github' ? {
         GH_CLIENT_ID: settings.githubClientId!,
         ...(runtime?.githubAdminId ? { GH_ADMIN_ID: runtime.githubAdminId } : {}),
+        ...(settings.githubAdminIds ? { GH_ADMIN_IDS: settings.githubAdminIds } : {}),
       } : {}),
     },
     ...(settings.customDomain ? { routes: [{ pattern: settings.customDomain, custom_domain: true }] } : {}),

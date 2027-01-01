@@ -71,6 +71,17 @@ test('ordinary GitHub redeployments retain the fixed ID and explicit numeric cha
   assert.equal(githubLookups, 0);
 });
 
+test('GH_ADMIN_IDS accepts only comma separated numeric IDs and becomes a Worker variable', () => {
+  assert.throws(() => readDeploymentSettings(template, { ...environment, GH_ADMIN_IDS: '456,abc' }), /GH_ADMIN_IDS/);
+  const multi = readDeploymentSettings(template, { ...environment, GH_ADMIN_IDS: ' 456 , 789 ,456 ' });
+  assert.equal(multi.githubAdminIds, '456,789');
+  const vars = createDeploymentConfig(template, multi, database, { hostname: 'ssh.example.com', githubAdminId: '123' }).vars as Record<string, string>;
+  assert.equal(vars.GH_ADMIN_ID, '123');
+  assert.equal(vars.GH_ADMIN_IDS, '456,789');
+  const single = createDeploymentConfig(template, settings, database, { hostname: 'ssh.example.com', githubAdminId: '123' }).vars as Record<string, string>;
+  assert.equal(single.GH_ADMIN_IDS, undefined);
+});
+
 test('organization names and unresolved first administrators are rejected', async () => {
   const cloudflare = new CloudflareApi('token');
   for (const response of [new Response('', { status: 404 }), Response.json({ id: 123, type: 'Organization' })]) {

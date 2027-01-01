@@ -221,6 +221,28 @@ test('wrong signing key, tampered cookies and changed administrator cannot acces
   }
 });
 
+test('GH_ADMIN_IDS grants additional numeric administrators and removes them immediately', async () => {
+  const multi = { ...env, GH_ADMIN_IDS: '456, 789' };
+  const primary = await login(multi);
+  assert.equal((await currentAccount(request('/api/auth/me', primary.cookie), multi)).username, 'administrator');
+  const flow = await start(multi);
+  const granted = await githubCallback(
+    request(`/auth/callback?code=valid&state=${flow.authorization.searchParams.get('state')}`, flow.cookie),
+    multi, exchange(456),
+  );
+  assert.equal(granted.status, 302);
+  const extra = cookieValue(granted, '__Host-edgessh-session');
+  assert.equal((await currentAccount(request('/api/auth/me', extra), multi)).username, 'administrator');
+  const other = await start(multi);
+  const denied = await githubCallback(
+    request(`/auth/callback?code=valid&state=${other.authorization.searchParams.get('state')}`, other.cookie),
+    multi, exchange(321),
+  );
+  assert.equal(denied.status, 403);
+  // 从 GH_ADMIN_IDS 中移除后，已签发的会话立即失效。
+  await assert.rejects(currentAccount(request('/api/hosts', extra), env), (error: Error & { status: number }) => error.status === 401);
+});
+
 test('providers accept only their own credentials and deployment state must match', async () => {
   const flow = await start();
   await assert.rejects(currentAccount(request('/api/hosts', flow.cookie.replace('__Host-edgessh-oauth=', '__Host-edgessh-session=')), env), /过期/);
