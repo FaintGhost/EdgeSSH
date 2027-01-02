@@ -79,7 +79,7 @@ edgessh exec "日本服务器" --fingerprint 'SHA256:这里替换为核实后的
 edgessh exec "日本服务器" --accept-new -- 'uname -a'
 ```
 
-接受后会保存指纹；`--accept-new` 不接受已知主机的指纹变化。已知指纹变化需要先核实，再显式传入新指纹。支持网页保存的密码、OpenSSH 私钥和密钥链引用，沿用现有凭据解密和 SSH 认证逻辑；不会在主机列表中输出秘密，也不会把 SSH 凭据写入本地。
+接受后会保存指纹；`--accept-new` 不接受已知主机的指纹变化。已知指纹变化需要先核实，再显式传入新指纹。支持网页保存的密码、OpenSSH 私钥、未加密的 PKCS#1 / PKCS#8 / SEC1 私钥和密钥链引用，沿用现有凭据解密和 SSH 认证逻辑；不会在主机列表中输出秘密，也不会把 SSH 凭据写入本地。
 
 CLI 配置默认位于 `$XDG_CONFIG_HOME/edgessh/config.json`，未设置时为 `~/.config/edgessh/config.json`，仅保存站点和主机指纹，文件权限为 0600（Unix）。可用 `EDGESSH_CONFIG` 指定路径。
 

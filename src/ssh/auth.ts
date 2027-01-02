@@ -1,5 +1,7 @@
 import { SSH_MSG_USERAUTH_REQUEST } from '../types.ts';
-import { encodeString, concat, readUint32, toBufferSource } from './utils.ts';
+import { encodeString, concat, readUint32, toBufferSource, toSSHMPInt } from './utils.ts';
+import { MLDSA_P384, MLDSA_PUBLIC_BYTES, mlDsa87FromSeed, signCompositeP384 } from './mldsa-p384.ts';
+import { privateKeyEnvelope } from './private-key-format.ts';
 import { bcryptPbkdf } from './bcrypt-pbkdf.ts';
 import { aes } from './aes.ts';
 import {
@@ -42,6 +44,10 @@ const ECDSA_SHA2_NISTP256 = 'ecdsa-sha2-nistp256';
 const ECDSA_SHA2_NISTP384 = 'ecdsa-sha2-nistp384';
 const ECDSA_SHA2_NISTP521 = 'ecdsa-sha2-nistp521';
 
+const RSA_OID = new Uint8Array([0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]);
+const EC_OID = new Uint8Array([0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]);
+const ED25519_OID = new Uint8Array([0x06, 0x03, 0x2b, 0x65, 0x70]);
+
 // Web Crypto algorithm names
 const ED25519_ALGO = 'Ed25519';
 const RSA_ALGO = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
@@ -52,6 +58,7 @@ const ECDSA_P521_ALGO = { name: 'ECDSA', namedCurve: 'P-521' };
 interface ParsedKey {
   signingKey: CryptoKey;
   rsaPkcs8?: Uint8Array;
+  mlSigningKey?: CryptoKey;
   publicKeyBlob: Uint8Array;
   keyType: string;
 }
@@ -103,7 +110,7 @@ export class SSHAuth {
     serverSigAlgs?: string[],
     passphrase?: string,
   ): Promise<Uint8Array> {
-    const { signingKey, publicKeyBlob, keyType, rsaPkcs8 } = await this.parsePrivateKey(privateKeyPEM, passphrase);
+    const { signingKey, publicKeyBlob, keyType, rsaPkcs8, mlSigningKey } = await this.parsePrivateKey(privateKeyPEM, passphrase);
 
     let requestAlgo = keyType;
     let signatureAlgo = keyType;
@@ -132,7 +139,10 @@ export class SSHAuth {
     let rawSignature: Uint8Array;
     let signatureBlob: Uint8Array;
 
-    if (keyType === SSH_ED25519) {
+    if (keyType === MLDSA_P384) {
+      if (!mlSigningKey) throw new Error('Missing ML-DSA-87 signing key');
+      signatureBlob = await signCompositeP384(mlSigningKey, signingKey, dataToSign);
+    } else if (keyType === SSH_ED25519) {
       rawSignature = new Uint8Array(await crypto.subtle.sign(ED25519_ALGO, signingKey, toBufferSource(dataToSign)));
       signatureBlob = concat(
         encodeString(SSH_ED25519),
@@ -215,33 +225,26 @@ export class SSHAuth {
     if (sigBytes.length === coordBytes * 2) {
       const r = sigBytes.subarray(0, coordBytes);
       const s = sigBytes.subarray(coordBytes);
-      return concat(this.sshMPInt(r), this.sshMPInt(s));
+      return concat(toSSHMPInt(r), toSSHMPInt(s));
     }
     if (sigBytes[0] === 0x30) return this.convertECDSADERToSSH(sigBytes);
     throw new Error(`Invalid ECDSA signature length: expected ${coordBytes * 2}; received ${sigBytes.length}`);
   }
 
-  /**
-   * Parse an OpenSSH private key and detect its type.
-   */
   private static async parsePrivateKey(pem: string, passphrase?: string): Promise<ParsedKey> {
-    // 兼容真实场景：部分工具导出的密钥行尾会有空格/制表符，这里容忍任意空白，
-    // 并在下一步统一剔除，只对 base64 本体做严格解码。
-    const match = /^-----BEGIN OPENSSH PRIVATE KEY-----\r?\n([A-Za-z0-9+/=\s]+)\r?\n-----END OPENSSH PRIVATE KEY-----$/.exec(pem.trim());
-    if (!match) throw new Error('Unsupported private key format; only OpenSSH keys are accepted');
-    const b64 = match[1].replace(/\s+/g, '');
-    if (b64.length === 0 || b64.length % 4 !== 0) throw new Error('Malformed OpenSSH private key Base64 data');
+    const envelope = privateKeyEnvelope(pem);
+    if (!envelope) throw new Error('Unsupported or encrypted PEM private key');
+    const b64 = envelope.body.replace(/\s+/g, '');
     let raw: Uint8Array;
     try {
       const binary = atob(b64);
+      if (!binary || btoa(binary) !== b64) throw new Error('Non-canonical Base64');
       raw = Uint8Array.from(binary, c => c.charCodeAt(0));
-      const canonical = btoa(binary);
-      if (canonical !== b64) throw new Error('non-canonical Base64');
     } catch {
-      throw new Error('Malformed OpenSSH private key Base64 data');
+      throw new Error('Malformed private key Base64 data');
     }
+    if (envelope.label !== 'OPENSSH PRIVATE KEY') return this.parseDERKey(envelope.label, raw);
 
-    // Parse OpenSSH format: "openssh-key-v1\0" magic
     const magic = 'openssh-key-v1\0';
     const magicBytes = new TextEncoder().encode(magic);
     if (raw.length < magicBytes.length) {
@@ -249,7 +252,7 @@ export class SSHAuth {
     }
     for (let i = 0; i < magicBytes.length; i++) {
       if (raw[i] !== magicBytes[i]) {
-        throw new Error('Unsupported private key format; only OpenSSH keys are accepted');
+        throw new Error('Malformed OpenSSH private key header');
       }
     }
     let offset = magicBytes.length;
@@ -333,7 +336,9 @@ export class SSHAuth {
     const keyType = this.decodeText(privateBytes.slice(po, po + ktLen), 'private key type'); po += ktLen;
 
     // Parse based on key type
-    if (keyType === SSH_ED25519) {
+    if (keyType === MLDSA_P384) {
+      return this.parseCompositeP384(privateBytes, po, publicKeyBlob, blockSize);
+    } else if (keyType === SSH_ED25519) {
       return this.parseEd25519Key(privateBytes, po, publicKeyBlob, blockSize);
     } else if (keyType === SSH_RSA) {
       return this.parseRSAKey(privateBytes, po, publicKeyBlob, blockSize);
@@ -464,7 +469,7 @@ export class SSHAuth {
     this.validateRSAComponents(n, e, d, iqmp, p, q);
     this.validatePrivateSectionTail(privSection, po, blockSize);
 
-    const pkcs8 = this.buildRSAPKCS8(n, e, d, p, q, iqmp);
+    const pkcs8 = this.wrapRSAPKCS8(this.buildRSAPKCS1(n, e, d, p, q, iqmp));
 
     const signingKey = await crypto.subtle.importKey(
       'pkcs8', toBufferSource(pkcs8), RSA_ALGO, false, ['sign']
@@ -539,6 +544,36 @@ export class SSHAuth {
     const signingKey = await crypto.subtle.importKey(
       'pkcs8', toBufferSource(pkcs8), algo, false, ['sign']
     );
+    await this.verifyECDSAKey(signingKey, keyType, pubKeyRaw);
+    return { signingKey, publicKeyBlob: outerPublicKeyBlob, keyType };
+  }
+
+  private static async parseCompositeP384(
+    section: Uint8Array, offset: number, publicKeyBlob: Uint8Array, blockSize: number,
+  ): Promise<ParsedKey> {
+    const pub = this.readSSHString(section, offset, 'composite public key');
+    const priv = this.readSSHString(section, pub.offset, 'composite private key');
+    this.validatePrivateSectionTail(section, priv.offset, blockSize);
+    const expected = concat(encodeString(MLDSA_P384), encodeString(pub.value));
+    if (!this.bytesEqual(publicKeyBlob, expected)) throw new Error('Composite public keys do not match');
+
+    const point = this.readSSHString(pub.value, MLDSA_PUBLIC_BYTES, 'P-384 point');
+    const d = this.readPositiveMPInt(priv.value, 32, 'P-384 scalar');
+    if (point.offset !== pub.value.length || point.value.length !== 97 || point.value[0] !== 4
+      || d.offset !== priv.value.length || d.value.length > 48) throw new Error('Malformed composite P-384 key');
+    const ml = await mlDsa87FromSeed(priv.value.subarray(0, 32));
+    if (!this.bytesEqual(ml.raw, pub.value.subarray(0, MLDSA_PUBLIC_BYTES))) throw new Error('ML-DSA-87 public key mismatch');
+    const scalar = new Uint8Array(48);
+    scalar.set(d.value, 48 - d.value.length);
+    const signingKey = await crypto.subtle.importKey(
+      'pkcs8', toBufferSource(this.buildECDSAPKCS8('P-384', scalar)), ECDSA_P384_ALGO, false, ['sign'],
+    );
+    await this.verifyECDSAKey(signingKey, ECDSA_SHA2_NISTP384, point.value);
+    return { keyType: MLDSA_P384, publicKeyBlob, signingKey, mlSigningKey: ml.key };
+  }
+
+  private static async verifyECDSAKey(signingKey: CryptoKey, keyType: string, pubKeyRaw: Uint8Array): Promise<void> {
+    const algo = { name: 'ECDSA', namedCurve: keyType.replace('ecdsa-sha2-nistp', 'P-') };
     const publicKey = await crypto.subtle.importKey('raw', toBufferSource(pubKeyRaw), algo, false, ['verify']);
     const probe = new Uint8Array([0x43, 0x46, 0x57, 0x53]);
     const probeSignature = await crypto.subtle.sign(
@@ -552,8 +587,65 @@ export class SSHAuth {
       probeSignature,
       toBufferSource(probe),
     )) throw new Error('ECDSA private scalar does not match its public key');
+  }
 
-    return { signingKey, publicKeyBlob: outerPublicKeyBlob, keyType };
+  // Web Crypto accepts PKCS#8. Wrap traditional keys in memory and keep the original PEM for export.
+  private static async parseDERKey(label: string, der: Uint8Array): Promise<ParsedKey> {
+    const { offset, length } = this.readDERLength(der, 1);
+    if (der[0] !== 0x30 || offset + length !== der.length || der[offset] !== 2 || der[offset + 1] !== 1) {
+      throw new Error('Malformed DER private key');
+    }
+    let pkcs8 = der;
+    if (label === 'RSA PRIVATE KEY') {
+      if (der[offset + 2] !== 0 || der[offset + 3] !== 2) throw new Error('Expected PKCS#1 RSA key');
+      pkcs8 = this.wrapRSAPKCS8(der);
+    } else if (label === 'EC PRIVATE KEY') {
+      // SEC1 carries its named curve in the explicit [0] field after the scalar.
+      if (der[offset + 2] !== 1 || der[offset + 3] !== 4) throw new Error('Expected SEC1 EC key');
+      const scalar = this.readDERLength(der, offset + 4);
+      const params = scalar.offset + scalar.length;
+      if (der[params] !== 0xa0) throw new Error('Missing SEC1 curve');
+      const curve = this.readDERLength(der, params + 1);
+      if (curve.offset + curve.length > der.length || der[curve.offset] !== 6) throw new Error('Invalid SEC1 curve');
+      pkcs8 = this.wrapECDSAPKCS8(der, der.subarray(curve.offset, curve.offset + curve.length));
+    } else if (der[offset + 2] !== 0 || der[offset + 3] !== 0x30) {
+      throw new Error('Expected PKCS#8 private key');
+    }
+
+    const sequence = this.readDERLength(pkcs8, 1);
+    const start = sequence.offset + 3; // version INTEGER 0 precedes AlgorithmIdentifier
+    const id = this.readDERLength(pkcs8, start + 1);
+    const identifier = pkcs8.subarray(id.offset, id.offset + id.length);
+    if (identifier.length !== id.length || pkcs8[id.offset + id.length] !== 4) throw new Error('Invalid PKCS#8 key');
+    const bytes = toBufferSource(pkcs8);
+    const decode = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+
+    if (this.bytesEqual(identifier, RSA_OID) || this.bytesEqual(identifier, concat(RSA_OID, Uint8Array.of(5, 0)))) {
+      const signingKey = await crypto.subtle.importKey('pkcs8', bytes, RSA_ALGO, true, ['sign']);
+      const jwk = await crypto.subtle.exportKey('jwk', signingKey);
+      const n = decode(jwk.n!), e = decode(jwk.e!);
+      this.validateRSAComponents(n, e, decode(jwk.d!), decode(jwk.qi!), decode(jwk.p!), decode(jwk.q!));
+      const publicKeyBlob = concat(encodeString(SSH_RSA), toSSHMPInt(e), toSSHMPInt(n));
+      return { signingKey, rsaPkcs8: pkcs8, publicKeyBlob, keyType: SSH_RSA };
+    }
+    if (this.bytesEqual(identifier, ED25519_OID)) {
+      const signingKey = await crypto.subtle.importKey('pkcs8', bytes, ED25519_ALGO, true, ['sign']);
+      const jwk = await crypto.subtle.exportKey('jwk', signingKey);
+      const publicKeyBlob = concat(encodeString(SSH_ED25519), encodeString(decode(jwk.x!)));
+      return { signingKey, publicKeyBlob, keyType: SSH_ED25519 };
+    }
+    const algorithm = [ECDSA_P256_ALGO, ECDSA_P384_ALGO, ECDSA_P521_ALGO].find(
+      a => this.bytesEqual(identifier, concat(EC_OID, this.curveOid(a.namedCurve)))
+    );
+    if (!algorithm) throw new Error('Unsupported PKCS#8 algorithm or curve');
+    const signingKey = await crypto.subtle.importKey('pkcs8', bytes, algorithm, true, ['sign']);
+    const jwk = await crypto.subtle.exportKey('jwk', signingKey);
+    const curve = algorithm.namedCurve.replace('P-', 'nistp');
+    const keyType = 'ecdsa-sha2-' + curve;
+    const point = concat(Uint8Array.of(4), decode(jwk.x!), decode(jwk.y!));
+    await this.verifyECDSAKey(signingKey, keyType, point);
+    const publicKeyBlob = concat(encodeString(keyType), encodeString(curve), encodeString(point));
+    return { signingKey, publicKeyBlob, keyType };
   }
 
   private static validateEd25519PublicBlob(blob: Uint8Array, publicKey: Uint8Array): void {
@@ -697,27 +789,17 @@ export class SSHAuth {
    * Build PKCS#8 DER format for Ed25519 seed.
    */
   private static buildEd25519PKCS8(seed: Uint8Array): Uint8Array {
-    const oid = new Uint8Array([0x06, 0x03, 0x2b, 0x65, 0x70]);
     const seedOctet = new Uint8Array([0x04, seed.length, ...seed]);
     const innerOctet = new Uint8Array([0x04, seedOctet.length, ...seedOctet]);
-    const algoSeq = new Uint8Array([0x30, oid.length, ...oid]);
+    const algoSeq = new Uint8Array([0x30, ED25519_OID.length, ...ED25519_OID]);
     const version = new Uint8Array([0x02, 0x01, 0x00]);
     const totalLen = version.length + algoSeq.length + innerOctet.length;
     return new Uint8Array([0x30, totalLen, ...version, ...algoSeq, ...innerOctet]);
   }
 
-  /**
-   * Build PKCS#8 DER format for RSA private key.
-   */
-  private static buildRSAPKCS8(
-    n: Uint8Array, e: Uint8Array, d: Uint8Array,
-    p: Uint8Array, q: Uint8Array, iqmp: Uint8Array
-  ): Uint8Array {
-    const pkcs1 = this.buildRSAPKCS1(n, e, d, p, q, iqmp);
-
-    const rsaOid = new Uint8Array([0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]);
+  private static wrapRSAPKCS8(pkcs1: Uint8Array): Uint8Array {
     const nullParam = new Uint8Array([0x05, 0x00]);
-    const algoSeq = this.buildDERSequence(concat(rsaOid, nullParam));
+    const algoSeq = this.buildDERSequence(concat(RSA_OID, nullParam));
 
     const version = new Uint8Array([0x02, 0x01, 0x00]);
     const privKeyOctet = this.buildDEROctetString(pkcs1);
@@ -750,28 +832,27 @@ export class SSHAuth {
     );
   }
 
-  /**
-   * Build PKCS#8 DER format for ECDSA private key.
-   */
-  private static buildECDSAPKCS8(namedCurve: string, privateKey: Uint8Array): Uint8Array {
-    let curveOid: Uint8Array;
-    if (namedCurve === 'P-256') {
-      curveOid = new Uint8Array([0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]);
-    } else if (namedCurve === 'P-384') {
-      curveOid = new Uint8Array([0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22]);
-    } else if (namedCurve === 'P-521') {
-      curveOid = new Uint8Array([0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x23]);
-    } else {
-      throw new Error(`Unsupported curve: ${namedCurve}`);
+  private static curveOid(namedCurve: string): Uint8Array {
+    switch (namedCurve) {
+      case 'P-256': return Uint8Array.of(0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07);
+      case 'P-384': return Uint8Array.of(0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22);
+      case 'P-521': return Uint8Array.of(0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x23);
+      default: throw new Error('Unsupported ECDSA curve');
     }
+  }
 
+  private static buildECDSAPKCS8(namedCurve: string, privateKey: Uint8Array): Uint8Array {
+    const curveOid = this.curveOid(namedCurve);
     const ecVersion = this.buildDERInteger(new Uint8Array([1]));
     const ecPrivKeyOctet = this.buildDEROctetString(privateKey);
     const parameters = new Uint8Array([0xa0, curveOid.length, ...curveOid]);
     const ecPrivateKey = this.buildDERSequence(concat(ecVersion, ecPrivKeyOctet, parameters));
 
-    const ecOid = new Uint8Array([0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]);
-    const algoSeq = this.buildDERSequence(concat(ecOid, curveOid));
+    return this.wrapECDSAPKCS8(ecPrivateKey, curveOid);
+  }
+
+  private static wrapECDSAPKCS8(ecPrivateKey: Uint8Array, curveOid: Uint8Array): Uint8Array {
+    const algoSeq = this.buildDERSequence(concat(EC_OID, curveOid));
 
     const pkcs8Version = this.buildDERInteger(new Uint8Array([0]));
     const privateKeyOctet = this.buildDEROctetString(ecPrivateKey);
@@ -871,7 +952,7 @@ export class SSHAuth {
       }
     }
 
-    return concat(this.sshMPInt(r), this.sshMPInt(s));
+    return concat(toSSHMPInt(r), toSSHMPInt(s));
   }
 
   private static readDERLength(data: Uint8Array, offset: number): { length: number; offset: number } {
@@ -884,24 +965,6 @@ export class SSHAuth {
     for (let index = 0; index < bytes; index++) length = (length * 256) + data[offset + index];
     if (length < 0x80 || !Number.isSafeInteger(length)) throw new Error('Invalid DER length');
     return { length, offset: offset + bytes };
-  }
-
-  /**
-   * Encode MPINT in SSH format.
-   */
-  private static sshMPInt(value: Uint8Array): Uint8Array {
-    let start = 0;
-    while (start < value.length - 1 && value[start] === 0) {
-      start++;
-    }
-    const significant = value.subarray(start);
-
-    const needsLeadingZero = significant.length > 0 && (significant[0] & 0x80) !== 0;
-    const data = needsLeadingZero
-      ? concat(new Uint8Array([0]), significant)
-      : significant;
-
-    return encodeString(data);
   }
 
   /**

@@ -8,6 +8,11 @@ const encoder = new TextEncoder();
 const label = encoder.encode('COMPSIG-MLDSA44-Ed25519-SHA512');
 const prefix = encoder.encode('CompositeAlgorithmSignatures2025');
 
+export async function compositeMessage(label: Uint8Array, data: Uint8Array) {
+  const digest = await crypto.subtle.digest('SHA-512', toBufferSource(data));
+  return toBufferSource(concat(prefix, label, Uint8Array.of(0), new Uint8Array(digest)));
+}
+
 export function supportsCompositeHostKey(): boolean {
   const subtle = globalThis.SubtleCrypto as (typeof SubtleCrypto & {
     supports?: (operation: string, algorithm: string) => boolean;
@@ -27,8 +32,7 @@ export async function verifyCompositeHostSignature(
   const key = hostKey.subarray(offset + 4);
   // OpenSSH 10.6 composite signing uses an empty application context and
   // the composite label as the ML-DSA context.
-  const digest = await crypto.subtle.digest('SHA-512', toBufferSource(exchangeHash));
-  const message = toBufferSource(concat(prefix, label, Uint8Array.of(0), new Uint8Array(digest)));
+  const message = await compositeMessage(label, exchangeHash);
   const subtle = crypto.subtle;
   const importPublic = subtle.importKey as unknown as (
     format: 'raw-public', data: BufferSource, algorithm: string, extractable: boolean, usages: KeyUsage[],

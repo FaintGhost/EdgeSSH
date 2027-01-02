@@ -48,6 +48,18 @@ async function fixture(page: Page, empty = false) {
   return { writes, connections, sockets };
 }
 
+test('选择后量子复合签名只生成密钥，确认前不保存', async ({ page }) => {
+  const f = await fixture(page, true);
+  await page.locator('#rail-keychain').click();
+  await page.getByRole('button', { name: '新建密钥' }).click();
+  await page.getByLabel('密钥生成算法').selectOption('ssh-mldsa87-p384');
+  await page.getByRole('button', { name: '生成', exact: true }).click();
+  await expect(page.locator('.keychain-dialog [name="privateKey"]')).toHaveValue(generated.privateKey);
+  expect(f.writes.filter(call => call.path.startsWith('/api/keychain'))).toEqual([
+    { path: '/api/keychain/generate', method: 'POST', body: { algorithm: 'ssh-mldsa87-p384' } },
+  ]);
+});
+
 test('默认直接导入，生成填入公私钥后单独保存、复制、编辑与删除', async ({ page }, testInfo) => {
   const f = await fixture(page, true);
   await page.locator('#rail-keychain').click();
@@ -55,7 +67,7 @@ test('默认直接导入，生成填入公私钥后单独保存、复制、编�
   await page.getByRole('button', { name: '新建密钥', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '新建密钥', exact: true });
   await dialog.getByLabel('名称', { exact: true }).fill('Production Ed25519');
-  await expect(dialog.locator('select')).toHaveCount(0);
+  await expect(dialog.getByLabel('密钥生成算法')).toHaveValue('ssh-ed25519');
   await expect(dialog.locator('[name="privateKey"]')).toBeVisible();
   await expect(dialog.locator('[name="publicKey"]')).toBeVisible();
   await expect(dialog.locator('[name="privateKey"]')).toHaveValue('');

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 const keyId = '00000000-0000-4000-8000-000000000099';
-const privateKey = '-----BEGIN OPENSSH PRIVATE KEY-----\ntest-only-encrypted-key\n-----END OPENSSH PRIVATE KEY-----';
+const privateKey = '-----BEGIN OPENSSH PRIVATE KEY-----\ndGVzdA==\n-----END OPENSSH PRIVATE KEY-----';
 const passphrase = 'test-only-host-passphrase';
 const fingerprint = `SHA256:${'A'.repeat(43)}`;
 const changedFingerprint = `SHA256:${'B'.repeat(43)}`;
@@ -100,7 +100,7 @@ test('快速连接成功后保存私钥口令，改用无口令私钥时明确�
   await page.locator('#panel-toggle').click();
   await page.locator('#connect-button').click();
   await expect(page.locator('#connect-button')).toHaveAttribute('data-action', 'connect');
-  await page.locator('#private-key').fill(privateKey.replace('encrypted-key', 'unencrypted-key'));
+  await page.locator('#private-key').fill(privateKey.replaceAll('OPENSSH PRIVATE KEY', 'RSA PRIVATE KEY'));
   await page.locator('#key-passphrase').fill('');
   await page.locator('#connect-button').click();
   await expect.poll(() => f.writes.length).toBe(2);

@@ -1,3 +1,5 @@
+import { privateKeyEnvelope } from './ssh/private-key-format.ts';
+
 export interface SSHPacket {
   length: number;
   paddingLength: number;
@@ -191,7 +193,7 @@ function parseEndpoint(value: unknown): SSHConnectionConfig {
   const keyPassphrase = typeof raw.keyPassphrase === 'string' ? raw.keyPassphrase : undefined;
   if (keyPassphrase !== undefined && (keyPassphrase.length < 1 || keyPassphrase.length > 1024)) throw new Error('Invalid private key passphrase');
   if (raw.authMethod === 'password' && (password === undefined || password.length > 4096 || privateKey !== undefined)) throw new Error('Password is required and must be the only credential');
-  if (raw.authMethod === 'publickey' && !keychainId && (!privateKey || privateKey.length > 128 * 1024 || !privateKey.includes('BEGIN OPENSSH PRIVATE KEY') || password !== undefined)) throw new Error('An OpenSSH private key is required and must be the only credential');
+  if (raw.authMethod === 'publickey' && !keychainId && (!privateKey || privateKey.length > 128 * 1024 || !privateKeyEnvelope(privateKey) || password !== undefined)) throw new Error('Provide only an OpenSSH key or an unencrypted PKCS#1, PKCS#8 or SEC1 private key');
   // 口令只有配上私钥（直传或密钥链引用）才有意义
   if (keyPassphrase !== undefined && raw.authMethod !== 'publickey') throw new Error('A private key passphrase requires public-key authentication');
   if (raw.expectedFingerprint !== undefined && (typeof raw.expectedFingerprint !== 'string' || !FINGERPRINT_RE.test(raw.expectedFingerprint))) throw new Error('Invalid host key fingerprint');

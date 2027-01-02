@@ -33,7 +33,13 @@ export class Keychain extends EventTarget {
         <div class="dialog-heading"><h2 id="keychain-dialog-title">新建密钥</h2><button type="button" class="home-button" data-close aria-label="关闭" title="关闭"></button></div>
         <div class="host-form-grid">
           <label class="wide">名称<input name="name" maxlength="80" required></label>
-          <div class="wide keychain-key-actions"><button type="button" class="home-button" data-generate title="生成 Ed25519 密钥">生成</button></div>
+          <div class="wide keychain-key-actions">
+            <select aria-label="密钥生成算法" name="algorithm">
+              <option value="ssh-ed25519">Ed25519</option>
+              <option value="ssh-mldsa87-p384">ML-DSA-87 + P-384（后量子复合签名）</option>
+            </select>
+            <button type="button" class="home-button" data-generate>生成</button>
+          </div>
           <label class="wide">私钥<textarea name="privateKey" rows="6" maxlength="65536" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
           <label class="wide">私钥文件<input name="file" type="file" accept=".pem,.key,.openssh,text/plain"></label>
           <label class="wide">私钥口令<input name="passphrase" type="password" maxlength="1024" autocomplete="off"><small class="credential-help">私钥若用口令加密，请在此填写口令；未加密则留空。</small></label>
@@ -158,22 +164,23 @@ export class Keychain extends EventTarget {
     this.dialog.querySelector<HTMLElement>('[role="alert"]')!.hidden = true;
     this.dialog.querySelector('[data-key-help]')!.textContent = this.editing
       ? '私钥留空保留原值；更换私钥时请更新公钥或将公钥留空。'
-      : '支持未加密与带口令的 OpenSSH 私钥 · 公钥留空时自动提取 · 私钥加密保存。';
+      : '导入时自动识别 OpenSSH（可带口令）及未加密的 PKCS#1、PKCS#8、SEC1 私钥。公钥可留空。复合签名需服务器支持 ssh-mldsa87-p384。';
     this.dialog.showModal(); this.field('name').focus();
   }
 
   private async generate(): Promise<void> {
     if (this.busy) return;
     if ((this.field('privateKey').value.trim() || this.field('publicKey').value.trim()) && !confirm('生成新密钥并替换当前输入的公钥和私钥？')) return;
+    const algorithm = this.form.querySelector<HTMLSelectElement>('[name="algorithm"]')!;
     const button = this.form.querySelector<HTMLButtonElement>('[data-generate]')!;
     const submit = this.form.querySelector<HTMLButtonElement>('[type="submit"]')!;
     const generation = this.generation, editorGeneration = this.editorGeneration;
-    this.busy = true; button.disabled = true; submit.disabled = true;
+    this.busy = true; button.disabled = true; submit.disabled = true; algorithm.disabled = true;
     button.lastChild!.textContent = '生成中…';
     for (const name of ['privateKey', 'publicKey', 'file', 'passphrase']) this.field(name).disabled = true;
     this.dialog.querySelector<HTMLElement>('[role="alert"]')!.hidden = true;
     try {
-      const pair = await generateKeychainKey();
+      const pair = await generateKeychainKey(algorithm.value);
       if (generation !== this.generation || editorGeneration !== this.editorGeneration) return;
       this.field('privateKey').value = pair.privateKey; this.field('publicKey').value = pair.publicKey;
       this.field('file').value = ''; this.field('file').setCustomValidity('');
@@ -181,7 +188,7 @@ export class Keychain extends EventTarget {
       this.field('passphrase').value = '';
     } catch (error) { if (generation === this.generation && editorGeneration === this.editorGeneration) this.formError(error); }
     finally {
-      this.busy = false; button.disabled = false; submit.disabled = false; button.lastChild!.textContent = '生成';
+      this.busy = false; button.disabled = false; submit.disabled = false; algorithm.disabled = false; button.lastChild!.textContent = '生成';
       for (const name of ['privateKey', 'publicKey', 'file', 'passphrase']) this.field(name).disabled = false;
     }
   }

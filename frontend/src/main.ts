@@ -1,4 +1,5 @@
 import { Terminal } from '@xterm/xterm';
+import { privateKeyEnvelope } from '../../src/ssh/private-key-format';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { createElement, Maximize, Minimize } from 'lucide';
@@ -159,9 +160,9 @@ const STATIC_MESSAGE_TRANSLATIONS: Record<string, string> = {
   '端口必须介于 1 和 65535 之间。': 'Port must be between 1 and 65535.',
   '请输入有效的 SSH 用户名。': 'Enter a valid SSH username.',
   '主机指纹必须使用 SHA256:base64 格式。': 'Host fingerprint must use the SHA256:base64 format.',
-  '请粘贴或选择 OpenSSH 私钥。': 'Paste or choose an OpenSSH private key.',
+  '请粘贴或选择私钥。': 'Paste or choose a private key.',
   '私钥大于 64 KiB。': 'The private key is larger than 64 KiB.',
-  '仅支持 OpenSSH 私钥。': 'Only OpenSSH private keys are supported.',
+  '请使用 OpenSSH 私钥或未加密的 PKCS#1、PKCS#8、SEC1 私钥。': 'Use an OpenSSH key or an unencrypted PKCS#1, PKCS#8 or SEC1 private key.',
   '请检查必填项和字段格式。': 'Check the required fields and their formats.',
 };
 
@@ -954,9 +955,9 @@ function validateConnection(): string | null {
     if (!ui.keychainId.value) return bilingual('请选择密钥链中的密钥。', 'Select a saved key.');
   } else if (authMethod() === 'publickey') {
     const key = ui.privateKey.value.trim();
-    if (!key) return bilingual('请粘贴或选择 OpenSSH 私钥。', 'Paste or choose an OpenSSH private key.');
+    if (!key) return bilingual('请粘贴或选择私钥。', 'Paste or choose a private key.');
     if (new TextEncoder().encode(key).length > MAX_KEY_BYTES) return bilingual('私钥大于 64 KiB。', 'The private key is larger than 64 KiB.');
-    if (!key.includes('BEGIN OPENSSH PRIVATE KEY')) return bilingual('仅支持 OpenSSH 私钥。', 'Only OpenSSH private keys are supported.');
+    if (!privateKeyEnvelope(key)) return bilingual('请使用 OpenSSH 私钥或未加密的 PKCS#1、PKCS#8、SEC1 私钥。', 'Use an OpenSSH key or an unencrypted PKCS#1, PKCS#8 or SEC1 private key.');
   }
   return null;
 }

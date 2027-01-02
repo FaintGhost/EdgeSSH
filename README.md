@@ -159,12 +159,15 @@ EdgeSSH 把散落各处的服务器连接信息，收进统一的主机库。
 
 ### 密钥链
 
-- 直接粘贴或上传未设口令的 OpenSSH Ed25519 / RSA / ECDSA 私钥；也可点击「生成」将 Ed25519 公私钥填入输入框，确认后保存
+- 快速连接、主机和密钥链可直接粘贴或上传 OpenSSH 私钥（可带口令），也可导入未加密的 PKCS#1 RSA、SEC1 EC、PKCS#8（RSA、Ed25519、ECDSA P-256 / P-384 / P-521）PEM 文件。
+- 在密钥链选择 Ed25519 或 ML-DSA-87 + P-384 并点击「生成」，确认保存后才会写入数据库。导入已有密钥时自动识别格式。
 - 公钥可填写并校验，也可从私钥自动提取；支持复制公钥和按需下载私钥
 - 私钥加密保存在 D1，列表不返回私钥；主机只保存密钥引用，连接时由 Worker 解密
 - 同一密钥可用于多台主机，以及终端、文件管理和端口转发；仍被主机引用时不可删除
 
-下载的私钥文件未设口令，请妥善保管。密钥链不会自动把公钥安装到目标服务器。
+新生成的私钥没有口令，导出的已有私钥保留原格式和原有口令保护。请妥善保管。密钥链不会自动把公钥安装到目标服务器。
+
+使用后量子复合登录密钥前，请在目标服务器用 `sshd -T` 确认 `pubkeyacceptedalgorithms` 包含 `ssh-mldsa87-p384`。该格式按 [SSH 复合签名草案](https://datatracker.ietf.org/doc/html/draft-ietf-sshm-composite-sigs-04) 组合 ML-DSA-87 和 ECDSA P-384。普通 P-384 私钥只使用 ECDSA。登录签名与传输层密钥交换单独协商。
 
 ---
 
@@ -184,7 +187,7 @@ EdgeSSH 把散落各处的服务器连接信息，收进统一的主机库。
 - UTF-8 / GB18030 / Big5
 - 密码认证
 - keyboard-interactive
-- OpenSSH 私钥认证
+- OpenSSH、PKCS#1、PKCS#8 和 SEC1 私钥认证
 
 ![EdgeSSH 终端命令工作流](docs/images/showcase/03-terminal-command-workflow.png)
 
@@ -576,6 +579,7 @@ Random Encryption Key
 | Ed25519 | ✅ |
 | RSA | ✅ |
 | ECDSA | ✅ P-256 / P-384 / P-521 |
+| 后量子复合登录签名 | ✅ `ssh-mldsa87-p384`（需要服务端支持） |
 | File Manager | ✅ |
 | Process Monitor | ✅ |
 | OS Detection | ✅ |
@@ -585,7 +589,7 @@ Random Encryption Key
 | SCP | ❌ |
 | SSH 跳板 | ✅ 网页与 CLI 支持一台跳板机加一台目标机 |
 | SSH Agent | ❌ |
-| Encrypted Private Keys | 暂不支持 |
+| Encrypted Private Keys | 支持带口令的 OpenSSH 私钥。加密 PKCS#1、PKCS#8 和 SEC1 暂不支持。 |
 
 单一管理员工作区,最多可以保存 **200 台主机**。
 

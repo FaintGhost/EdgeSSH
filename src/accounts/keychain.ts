@@ -1,5 +1,6 @@
 import type { Env } from '../types.ts';
 import { SSHAuth } from '../ssh/auth';
+import { MLDSA_P384 } from '../ssh/mldsa-p384.ts';
 import { decryptHost, encryptHost } from './crypto.ts';
 import { generatePrivateKey } from './key-generation.ts';
 import { APIError, json, readJSON } from './http.ts';
@@ -24,8 +25,11 @@ export async function keychainRoute(request: Request, env: Env, accountId: strin
   if (pathname === '/api/keychain/generate') {
     if (request.method !== 'POST') throw new APIError('不支持此请求方法。', 405);
     const body = await readJSON(request, 1024);
-    if (Object.keys(body).length) throw new APIError('生成密钥的请求必须为空对象。');
-    const privateKey = await generatePrivateKey();
+    const type = body.algorithm === undefined ? 'ssh-ed25519' : body.algorithm;
+    if (Object.keys(body).some(name => name !== 'algorithm') || (type !== 'ssh-ed25519' && type !== MLDSA_P384)) {
+      throw new APIError('仅支持生成 Ed25519 或 ML-DSA-87 + P-384 密钥。');
+    }
+    const privateKey = await generatePrivateKey(type);
     // 生成只填入编辑器，用户确认保存前不写数据库。
     return json({ privateKey, ...await SSHAuth.publicKeyInfo(privateKey) });
   }
@@ -58,7 +62,7 @@ export async function keychainRoute(request: Request, env: Env, accountId: strin
   if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 80 || /[\x00-\x1f\x7f]/.test(body.name)) throw new APIError('密钥名称不能为空，且不能超过 80 个字符或包含控制字符。');
   if (body.generate !== undefined && (body.generate !== true || id || body.privateKey || body.publicKey)) throw new APIError('生成密钥的请求无效。');
   const privateKey = body.generate ? await generatePrivateKey() : body.privateKey ?? previous?.privateKey;
-  if (typeof privateKey !== 'string' || !privateKey.trim() || privateKey.length > 65536) throw new APIError('请填写不超过 64 KiB 的 OpenSSH 私钥。');
+  if (typeof privateKey !== 'string' || !privateKey.trim() || privateKey.length > 65536) throw new APIError('请填写不超过 64 KiB 的私钥。');
   // 保存时用口令就地解一次私钥：能校验通过才允许入库，避免存下永远连不上的凭据。
   const passphrase = typeof body.passphrase === 'string' ? body.passphrase : previous?.passphrase;
   if (passphrase !== undefined && passphrase.length > 1024) throw new APIError('私钥口令不能超过 1024 个字符。');
@@ -80,7 +84,7 @@ export async function keychainRoute(request: Request, env: Env, accountId: strin
   catch (error) {
     throw new APIError(error instanceof Error && error.message.startsWith('Incorrect private key passphrase')
       ? '私钥口令不正确。'
-      : '私钥无效，仅支持 OpenSSH Ed25519、RSA 或 ECDSA 私钥。');
+      : '私钥无效。请使用 OpenSSH 私钥或未加密的 PKCS#1、PKCS#8、SEC1 私钥。');
   }
   if (body.publicKey !== undefined && typeof body.publicKey !== 'string') throw new APIError('公钥格式无效。');
   const suppliedPublicKey = typeof body.publicKey === 'string' ? body.publicKey.trim() : '';

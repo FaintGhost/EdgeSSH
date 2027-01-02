@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { generateKeyPairSync } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -115,7 +116,8 @@ test('单独生成匹配的公私钥但不保存，确认后可加密入库', as
   assert.equal(saved.key.privateKey, undefined);
   assert.equal((await readKeychainKey(f.env, 'owner', saved.key.id)).privateKey, pair.privateKey);
   await assert.rejects(f.request('GET', 'generate'), /不支持/);
-  await assert.rejects(f.request('POST', 'generate', { name: '不需要名称' }), /空对象/);
+  await assert.rejects(f.request('POST', 'generate', { name: '不需要名称' }), /仅支持生成/);
+  await assert.rejects(f.request('POST', 'generate', { algorithm: 'unknown' }), /仅支持生成/);
 });
 
 test('密钥链生成、导出、保留私钥编辑、加密与账户隔离', async (context) => {
@@ -153,6 +155,39 @@ test('导入校验私钥与公钥的一致性并支持自动提取', async (cont
     { name: 'x', privateKey, publicKey: other.publicKey }, { name: 'x', privateKey, publicKey: `${info.publicKey}\n${other.publicKey}` },
     { name: 'x', generate: true, privateKey }, { name: 'x', privateKey, publicKey: 123 },
   ]) await assert.rejects(f.request('POST', '', body));
+});
+
+test('导入、保存和导出传统 PEM 时保留原格式，仅返回公钥和指纹', async (context) => {
+  const f = fixture(); context.after(() => f.sqlite.close());
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const info = [];
+  for (const type of ['pkcs1', 'pkcs8'] as const) {
+    const pem = privateKey.export({ type, format: 'pem' }).trim();
+    const { key } = await (await f.request('POST', '', { name: type, privateKey: pem })).json();
+    assert.equal(key.privateKey, undefined);
+    assert.match(key.publicKey, /^ssh-rsa /);
+    assert.ok((await exportKey(f.env, key.id)).privateKey === pem);
+    info.push(key.fingerprint);
+  }
+  assert.equal(info[0], info[1]);
+});
+
+test('复合密钥生成后可保存，密钥材料不匹配时拒绝导入', async (context) => {
+  if (!crypto.subtle.getPublicKey) return context.skip('ML-DSA runs in the workerd test on older Node versions');
+  const f = fixture(); context.after(() => f.sqlite.close());
+  const pair = await (await f.request('POST', 'generate', { algorithm: 'ssh-mldsa87-p384' })).json();
+  assert.match(pair.publicKey, /^ssh-mldsa87-p384 /);
+  const { key } = await (await f.request('POST', '', { name: 'PQ', privateKey: pair.privateKey })).json();
+  assert.equal(key.fingerprint, pair.fingerprint);
+  const blob = Buffer.from(pair.publicKey.split(' ')[1], 'base64');
+  const raw = Buffer.from(pair.privateKey.split('-----')[2], 'base64');
+  const seed = raw.lastIndexOf(blob) + blob.length + 4;
+  for (const offset of [seed, seed + 32 + 4 + 10]) {
+    const bad = Buffer.from(raw);
+    bad[offset] ^= 1;
+    const pem = '-----BEGIN OPENSSH PRIVATE KEY-----\n' + bad.toString('base64') + '\n-----END OPENSSH PRIVATE KEY-----';
+    await assert.rejects(SSHAuth.publicKeyInfo(pem), /mismatch|does not match/);
+  }
 });
 
 test('密钥链配额在 SQL 中执行，已有密钥可继续编辑', async (context) => {
