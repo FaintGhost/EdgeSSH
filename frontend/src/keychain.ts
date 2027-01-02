@@ -36,7 +36,8 @@ export class Keychain extends EventTarget {
           <div class="wide keychain-key-actions">
             <select aria-label="密钥生成算法" name="algorithm">
               <option value="ssh-ed25519">Ed25519</option>
-              <option value="ssh-mldsa87-p384">ML-DSA-87 + P-384（后量子复合签名）</option>
+              <option value="ssh-mldsa44-ed25519">ML-DSA-44 + Ed25519</option>
+              <option value="ssh-mldsa87-p384">ML-DSA-87 + P-384</option>
             </select>
             <button type="button" class="home-button" data-generate>生成</button>
           </div>
@@ -164,7 +165,7 @@ export class Keychain extends EventTarget {
     this.dialog.querySelector<HTMLElement>('[role="alert"]')!.hidden = true;
     this.dialog.querySelector('[data-key-help]')!.textContent = this.editing
       ? '私钥留空保留原值；更换私钥时请更新公钥或将公钥留空。'
-      : '导入时自动识别 OpenSSH（可带口令）及未加密的 PKCS#1、PKCS#8、SEC1 私钥。公钥可留空。复合签名需服务器支持 ssh-mldsa87-p384。';
+      : '导入时自动识别 OpenSSH（可带口令）及未加密的 PKCS#1、PKCS#8、SEC1 私钥。公钥可留空。后量子复合签名需服务器支持所选的 ML-DSA 算法。';
     this.dialog.showModal(); this.field('name').focus();
   }
 

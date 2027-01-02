@@ -172,23 +172,25 @@ test('导入、保存和导出传统 PEM 时保留原格式，仅返回公钥和
   assert.equal(info[0], info[1]);
 });
 
-test('复合密钥生成后可保存，密钥材料不匹配时拒绝导入', async (context) => {
-  if (!crypto.subtle.getPublicKey) return context.skip('ML-DSA runs in the workerd test on older Node versions');
-  const f = fixture(); context.after(() => f.sqlite.close());
-  const pair = await (await f.request('POST', 'generate', { algorithm: 'ssh-mldsa87-p384' })).json();
-  assert.match(pair.publicKey, /^ssh-mldsa87-p384 /);
-  const { key } = await (await f.request('POST', '', { name: 'PQ', privateKey: pair.privateKey })).json();
-  assert.equal(key.fingerprint, pair.fingerprint);
-  const blob = Buffer.from(pair.publicKey.split(' ')[1], 'base64');
-  const raw = Buffer.from(pair.privateKey.split('-----')[2], 'base64');
-  const seed = raw.lastIndexOf(blob) + blob.length + 4;
-  for (const offset of [seed, seed + 32 + 4 + 10]) {
-    const bad = Buffer.from(raw);
-    bad[offset] ^= 1;
-    const pem = '-----BEGIN OPENSSH PRIVATE KEY-----\n' + bad.toString('base64') + '\n-----END OPENSSH PRIVATE KEY-----';
-    await assert.rejects(SSHAuth.publicKeyInfo(pem), /mismatch|does not match/);
-  }
-});
+for (const algorithm of ['ssh-mldsa44-ed25519', 'ssh-mldsa87-p384']) {
+  test(`${algorithm} 生成后可保存，密钥材料不匹配时拒绝导入`, async (context) => {
+    if (!crypto.subtle.getPublicKey) return context.skip('ML-DSA runs in the workerd test on older Node versions');
+    const f = fixture(); context.after(() => f.sqlite.close());
+    const pair = await (await f.request('POST', 'generate', { algorithm })).json();
+    assert.equal(pair.publicKey.split(' ')[0], algorithm);
+    const { key } = await (await f.request('POST', '', { name: 'PQ', privateKey: pair.privateKey })).json();
+    assert.equal(key.fingerprint, pair.fingerprint);
+    const blob = Buffer.from(pair.publicKey.split(' ')[1], 'base64');
+    const raw = Buffer.from(pair.privateKey.split('-----')[2], 'base64');
+    const seed = raw.lastIndexOf(blob) + blob.length + 4;
+    for (const offset of [seed, seed + 32 + 4 + 10]) {
+      const bad = Buffer.from(raw);
+      bad[offset] ^= 1;
+      const pem = '-----BEGIN OPENSSH PRIVATE KEY-----\n' + bad.toString('base64') + '\n-----END OPENSSH PRIVATE KEY-----';
+      await assert.rejects(SSHAuth.publicKeyInfo(pem), /mismatch|does not match/);
+    }
+  });
+}
 
 test('密钥链配额在 SQL 中执行，已有密钥可继续编辑', async (context) => {
   const f = fixture(); context.after(() => f.sqlite.close());

@@ -160,14 +160,14 @@ EdgeSSH 把散落各处的服务器连接信息，收进统一的主机库。
 ### 密钥链
 
 - 快速连接、主机和密钥链可直接粘贴或上传 OpenSSH 私钥（可带口令），也可导入未加密的 PKCS#1 RSA、SEC1 EC、PKCS#8（RSA、Ed25519、ECDSA P-256 / P-384 / P-521）PEM 文件。
-- 在密钥链选择 Ed25519 或 ML-DSA-87 + P-384 并点击「生成」，确认保存后才会写入数据库。导入已有密钥时自动识别格式。
+- 在密钥链选择 Ed25519、ML-DSA-44 + Ed25519 或 ML-DSA-87 + P-384，点击「生成」，确认保存后才会写入数据库。导入已有密钥时自动识别格式。
 - 公钥可填写并校验，也可从私钥自动提取；支持复制公钥和按需下载私钥
 - 私钥加密保存在 D1，列表不返回私钥；主机只保存密钥引用，连接时由 Worker 解密
 - 同一密钥可用于多台主机，以及终端、文件管理和端口转发；仍被主机引用时不可删除
 
 新生成的私钥没有口令，导出的已有私钥保留原格式和原有口令保护。请妥善保管。密钥链不会自动把公钥安装到目标服务器。
 
-使用后量子复合登录密钥前，请在目标服务器用 `sshd -T` 确认 `pubkeyacceptedalgorithms` 包含 `ssh-mldsa87-p384`。该格式按 [SSH 复合签名草案](https://datatracker.ietf.org/doc/html/draft-ietf-sshm-composite-sigs-04) 组合 ML-DSA-87 和 ECDSA P-384。普通 P-384 私钥只使用 ECDSA。登录签名与传输层密钥交换单独协商。
+使用[后量子复合登录密钥](https://datatracker.ietf.org/doc/html/draft-ietf-sshm-composite-sigs-04)前，请在目标服务器用 `sshd -T` 确认 `pubkeyacceptedalgorithms` 包含所选的 `ssh-mldsa44-ed25519` 或 `ssh-mldsa87-p384`。两种算法都要求服务器验证两份签名。普通 Ed25519 和 P-384 密钥不含 ML-DSA。登录签名与传输层密钥交换单独协商。
 
 ---
 
@@ -579,7 +579,7 @@ Random Encryption Key
 | Ed25519 | ✅ |
 | RSA | ✅ |
 | ECDSA | ✅ P-256 / P-384 / P-521 |
-| 后量子复合登录签名 | ✅ `ssh-mldsa87-p384`（需要服务端支持） |
+| 后量子复合登录签名 | ✅ `ssh-mldsa44-ed25519` / `ssh-mldsa87-p384`（需要服务端支持） |
 | File Manager | ✅ |
 | Process Monitor | ✅ |
 | OS Detection | ✅ |

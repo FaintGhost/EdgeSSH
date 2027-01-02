@@ -1,6 +1,6 @@
 import type { Env } from '../types.ts';
 import { SSHAuth } from '../ssh/auth';
-import { MLDSA_P384 } from '../ssh/mldsa-p384.ts';
+import { MLDSA_ED25519, MLDSA_P384 } from '../ssh/mldsa.ts';
 import { decryptHost, encryptHost } from './crypto.ts';
 import { generatePrivateKey } from './key-generation.ts';
 import { APIError, json, readJSON } from './http.ts';
@@ -26,8 +26,8 @@ export async function keychainRoute(request: Request, env: Env, accountId: strin
     if (request.method !== 'POST') throw new APIError('不支持此请求方法。', 405);
     const body = await readJSON(request, 1024);
     const type = body.algorithm === undefined ? 'ssh-ed25519' : body.algorithm;
-    if (Object.keys(body).some(name => name !== 'algorithm') || (type !== 'ssh-ed25519' && type !== MLDSA_P384)) {
-      throw new APIError('仅支持生成 Ed25519 或 ML-DSA-87 + P-384 密钥。');
+    if (Object.keys(body).some(name => name !== 'algorithm') || (type !== 'ssh-ed25519' && type !== MLDSA_ED25519 && type !== MLDSA_P384)) {
+      throw new APIError('仅支持生成 Ed25519、ML-DSA-44 + Ed25519 或 ML-DSA-87 + P-384 密钥。');
     }
     const privateKey = await generatePrivateKey(type);
     // 生成只填入编辑器，用户确认保存前不写数据库。

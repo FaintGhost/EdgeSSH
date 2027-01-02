@@ -1,17 +1,9 @@
-import { concat, readUint32, toBufferSource } from './utils.ts';
+import { readUint32, toBufferSource } from './utils.ts';
+import { MLDSA_ED25519, compositeAlgorithms, compositeMessage } from './mldsa.ts';
 
-export const COMPOSITE_HOST_KEY = 'ssh-mldsa44-ed25519';
-const ML_DSA = 'ML-DSA-44';
-const ML_DSA_KEY_BYTES = 1312;
-const ML_DSA_SIGNATURE_BYTES = 2420;
-const encoder = new TextEncoder();
-const label = encoder.encode('COMPSIG-MLDSA44-Ed25519-SHA512');
-const prefix = encoder.encode('CompositeAlgorithmSignatures2025');
-
-export async function compositeMessage(label: Uint8Array, data: Uint8Array) {
-  const digest = await crypto.subtle.digest('SHA-512', toBufferSource(data));
-  return toBufferSource(concat(prefix, label, Uint8Array.of(0), new Uint8Array(digest)));
-}
+export const COMPOSITE_HOST_KEY = MLDSA_ED25519;
+const { name: ML_DSA, context: label, publicBytes: ML_DSA_KEY_BYTES, signatureBytes: ML_DSA_SIGNATURE_BYTES } =
+  compositeAlgorithms[COMPOSITE_HOST_KEY];
 
 export function supportsCompositeHostKey(): boolean {
   const subtle = globalThis.SubtleCrypto as (typeof SubtleCrypto & {
@@ -30,9 +22,7 @@ export async function verifyCompositeHostSignature(
     throw new Error('Malformed composite SSH host key or signature');
   }
   const key = hostKey.subarray(offset + 4);
-  // OpenSSH 10.6 composite signing uses an empty application context and
-  // the composite label as the ML-DSA context.
-  const message = await compositeMessage(label, exchangeHash);
+  const message = await compositeMessage(COMPOSITE_HOST_KEY, exchangeHash);
   const subtle = crypto.subtle;
   const importPublic = subtle.importKey as unknown as (
     format: 'raw-public', data: BufferSource, algorithm: string, extractable: boolean, usages: KeyUsage[],

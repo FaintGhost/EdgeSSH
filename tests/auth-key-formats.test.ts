@@ -43,15 +43,21 @@ test('workerd imports PEM, generates composite OpenSSH keys and verifies both ha
     import { generatePrivateKey } from './src/accounts/key-generation.ts';
     import { concat, encodeString, readUint32 } from './src/ssh/utils.ts';
     const utf8 = new TextEncoder();
-    const type = 'ssh-mldsa87-p384';
-    async function checkComposite(packet, pub) {
-      const label = utf8.encode('COMPSIG-MLDSA87-ECDSA-P384-SHA512');
+    async function checkComposite(packet, pub, type) {
+      const ed = type === 'ssh-mldsa44-ed25519';
+      const label = utf8.encode(ed ? 'COMPSIG-MLDSA44-Ed25519-SHA512' : 'COMPSIG-MLDSA87-ECDSA-P384-SHA512');
       const key = pub.subarray(8 + type.length);
       const start = 2 + 5 * 4 + 'testssh-connectionpublickey'.length + type.length + pub.length;
       const msg = concat(encodeString(new Uint8Array(32)), packet.subarray(0, start));
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-512', msg));
       const input = concat(utf8.encode('CompositeAlgorithmSignatures2025'), label, Uint8Array.of(0), digest);
       const sig = packet.subarray(start + 12 + type.length);
+      if (ed) {
+        const ml = await crypto.subtle.importKey('raw-public', key.slice(0, 1312), 'ML-DSA-44', false, ['verify']);
+        const edKey = await crypto.subtle.importKey('raw', key.slice(1312), 'Ed25519', false, ['verify']);
+        return sig.length === 2484 && await crypto.subtle.verify({ name:'ML-DSA-44', context: label }, ml, sig.slice(0, 2420), input)
+          && await crypto.subtle.verify('Ed25519', edKey, sig.slice(2420), input);
+      }
       const ml = await crypto.subtle.importKey('raw-public', key.slice(0, 2592), 'ML-DSA-87', false, ['verify']);
       const ec = await crypto.subtle.importKey('raw', key.slice(2596), { name: 'ECDSA', namedCurve: 'P-384' }, false, ['verify']);
       let pos = 4627;
@@ -67,12 +73,13 @@ test('workerd imports PEM, generates composite OpenSSH keys and verifies both ha
         && await crypto.subtle.verify({ name:'ECDSA', hash:'SHA-384' }, ec, rs, input);
     }
     export default { async fetch(request) {
+      const type = new URL(request.url).pathname.slice(1);
       const pem = await request.text() || await generatePrivateKey(type);
       const info = await SSHAuth.publicKeyInfo(pem);
       const packet = await SSHAuth.buildPublicKeyAuthRequest('test', pem, new Uint8Array(32));
-      if (info.publicKey.startsWith(type + ' ')) {
+      if (type) {
         const pub = Uint8Array.from(atob(info.publicKey.split(' ')[1]), c => c.charCodeAt(0));
-        if (!await checkComposite(packet, pub)) throw Error('Composite signature failed');
+        if (!await checkComposite(packet, pub, type)) throw Error('Composite signature failed');
       }
       return Response.json(info);
     } };`, resolveDir: process.cwd(), loader: 'ts' }, bundle: true, format: 'esm', platform: 'neutral', write: false });
@@ -81,12 +88,14 @@ test('workerd imports PEM, generates composite OpenSSH keys and verifies both ha
     manifest: { mainModule: 'worker.js', modulesRoot: process.cwd(), modules: { 'worker.js': { type: 'esm', contents: result.outputFiles[0].text } } },
   } }] });
   t.after(() => mf.dispose());
-  const check = async (body = '') => {
-    const response = await mf.dispatchFetch('https://test.example', { method: 'POST', body });
+  const check = async (body: string, type = '') => {
+    const response = await mf.dispatchFetch('https://test.example/' + type, { method: 'POST', body });
     assert.equal(response.status, 200);
     return await response.json() as { publicKey: string; fingerprint: string };
   };
-  assert.match((await check()).publicKey, /^ssh-mldsa87-p384 /);
+  for (const type of ['ssh-mldsa44-ed25519', 'ssh-mldsa87-p384']) {
+    assert.equal((await check('', type)).publicKey.split(' ')[0], type);
+  }
   const ed = generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' });
   for (const pem of [pkcs1, pkcs8, ed]) assert.deepEqual(await check(pem), await SSHAuth.publicKeyInfo(pem));
   for (const namedCurve of ['P-256', 'P-384', 'P-521']) {
